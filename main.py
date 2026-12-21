@@ -1,4 +1,4 @@
-import os, threading, requests, time, json
+import os, threading, requests, time, json, asyncio
 from flask import Flask
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, BotCommand
 from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler
@@ -42,7 +42,6 @@ def session_gate():
 def get_klines(interval):
     key=interval
     if key in CACHE and time.time()-CACHE[key][0]<120: return CACHE[key][1]
-    # Binance Vision spot PAXG = gold proxy, no proxy needed
     for url in ["https://data-api.binance.vision/api/v3/klines","https://api.binance.com/api/v3/klines"]:
         try:
             r=requests.get(url,params={"symbol":"PAXGUSDT","interval":interval,"limit":200},headers=HEADERS,timeout=6).json()
@@ -169,7 +168,7 @@ def send_signal(cid,best,auto=False):
     if load_json(ALERT_FILE,{}).get("key")==key: return False
     best["signal_id"]=f"G{paper.get('next_id',1):03d}"; best["r_alerts"]=[]
     paper["next_id"]=paper.get("next_id",1)+1; paper["open"]=best; save_json(PAPER_FILE,paper); save_json(ALERT_FILE,{"key":key})
-    lot=max(0.01,round(2.0/best["risk"],2))  # approx $2 risk, 0.01 lot = $1 per $1 move
+    lot=max(0.01,round(2.0/best["risk"],2))
     for_txt="\n".join("✅ "+x for x in best["checks_for"])
     against_txt="\n".join("⚠️ "+x for x in best["checks_against"]) or "⚠️ None"
     send_msg(cid,f"{'🤖 AUTO! ' if auto else ''}🥇 #{best['signal_id']} XAUUSD {best['dir']} PAPER {paper['count']+1}/{PAPER_LIMIT}\n📋 Checklist {best['checklist']:+d}\n🕐 {best['session']}\n🎯 Entry {best['entry']:.2f}\n🛡️ SL {best['sl']:.2f} risk ${best['risk']:.2f} = -1R\n💰 TP1 {best['tp1']:.2f} +1.2R\n💰 TP2 {best['tp2']:.2f} +2R\n💰 TP3 {best['tp3']:.2f} +3R\n📐 Suggested lot for ~$2 risk: {lot:.2f}\n\nFOR:\n{for_txt}\n\nAGAINST:\n{against_txt}\n\n5M {best['chart5']} RSI {best['rsi5']:.0f}\n15M {best['chart15']} RSI {best['rsi15']:.0f} ADX {best['adx']:.0f}\n\n⚠️ Compare entry with Exness first. Paper only.",kb()); return True
@@ -250,8 +249,9 @@ async def btn_handler(u,c):
     elif q.data=="RESET": await reset_cmd(q,c)
 def run_flask(): app.run(host="0.0.0.0",port=PORT)
 def run_bot():
+    asyncio.set_event_loop(asyncio.new_event_loop())
     a=ApplicationBuilder().token(BOT_TOKEN).post_init(setup_menu).build()
     for cmd,fn in [("start",start),("scan",scan_cmd),("monitor",monitor_cmd),("price",price_cmd),("daily",daily_cmd),("reset",reset_cmd)]: a.add_handler(CommandHandler(cmd,fn))
-    a.add_handler(CallbackQueryHandler(btn_handler)); print("XAU V1 LIVE"); a.run_polling(drop_pending_updates=True)
+    a.add_handler(CallbackQueryHandler(btn_handler)); print("XAU V1 LIVE FIXED"); a.run_polling(drop_pending_updates=True)
 if __name__=="__main__":
     threading.Thread(target=run_flask,daemon=True).start(); threading.Thread(target=auto_monitor,daemon=True).start(); run_bot()
