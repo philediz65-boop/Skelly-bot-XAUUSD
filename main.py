@@ -222,7 +222,7 @@ def make_dashboard(best):
     draw.rounded_rectangle((x0+24,zy-25,x0+225,zy+25),radius=12,fill=(255,76,76,210) if not buy else (38,214,124,210))
     draw.text((x0+43,zy-17),zone_label,font=get_font(27,True),fill=white)
     risk_money=best["risk"]*LOT*100; risk_pct=risk_money/BALANCE*100; bias_icon="📈" if buy else "📉"
-    boxes=[f"{bias_icon} Bias: 1H {best['trend1h']} / 15M {best['trend15']}",f"🎯 Entry: {best['entry']:.2f}",f"🛑 Stop Loss: {best['sl']:.2f}",f"✅ TP1: {best['tp1']:.2f} (+1.2R)",f"🏆 TP2: {best['tp2']:.2f} (+2.0R)","⚖️ Risk : Reward 1 : 2.0",f"💰 Balance: ${BALANCE:.2f}",f"📦 Lot Size: {LOT:.2f}",f"⚠️ Risk: ${risk_money:.2f} ({risk_pct:.0f}%)",f"🔥 Checklist: {best.get('checklist',0):+d}"]
+    boxes=[f"{bias_icon} Bias: 1H/15M {best['trend1h']}",f"🎯 Entry: {best['entry']:.2f}",f"🛑 Stop Loss: {best['sl']:.2f}",f"✅ TP1: {best['tp1']:.2f} (+1.2R)",f"🏆 TP2: {best['tp2']:.2f} (+2.0R)","⚖️ Risk : Reward 1 : 2.0",f"💰 Balance: ${BALANCE:.2f}",f"📦 Lot Size: {LOT:.2f}",f"⚠️ Risk: ${risk_money:.2f} ({risk_pct:.0f}%)",f"🔥 Checklist: {best.get('checklist',0):+d}"]
     yy=935
     for i in range(0,len(boxes),2):
         for j in range(2):
