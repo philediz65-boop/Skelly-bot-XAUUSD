@@ -8,8 +8,8 @@ BOT_TOKEN=os.getenv("BOT_TOKEN","").strip(); PORT=int(os.getenv("PORT","10000"))
 WAT=timezone(timedelta(hours=1)); PAPER_LIMIT=10
 app=Flask(__name__); DATA_DIR="/data" if os.path.exists("/data") else "/tmp"
 PAPER_FILE=f"{DATA_DIR}/xau_paper.json"; CHAT_FILE=f"{DATA_DIR}/xau_chat.json"; ALERT_FILE=f"{DATA_DIR}/xau_alert.json"
-LOCK=threading.Lock(); SCAN_LOCK=threading.Lock(); CACHE={}
-HEADERS={"User-Agent":"SKELLY-XAU-V1"}
+LOCK=threading.Lock(); SCAN_LOCK=threading.Lock(); CACHE={}; PRICE_CACHE={}
+HEADERS={"User-Agent":"SKELLY-XAU-V1.1"}
 
 def load_json(p,d):
     try:
@@ -29,9 +29,9 @@ def get_paper():
 def save_chat(c): save_json(CHAT_FILE,{"id":c})
 def get_chat(): return load_json(CHAT_FILE,{}).get("id")
 @app.get("/")
-def home(): return "SKELLY XAU V1 LIVE",200
+def home(): return "SKELLY XAU V1.1 LIVE",200
 @app.get("/health")
-def health(): return "OK XAU V1",200
+def health(): return "OK XAU V1.1",200
 
 def session_gate():
     now=datetime.now(WAT); m=now.hour*60+now.minute
@@ -40,23 +40,34 @@ def session_gate():
     return False,f"Outside London/NY {now:%H:%M} WAT"
 
 def get_klines(interval):
-    key=interval
-    if key in CACHE and time.time()-CACHE[key][0]<120: return CACHE[key][1]
+    if interval in CACHE and time.time()-CACHE[interval][0]<120: return CACHE[interval][1]
     for url in ["https://data-api.binance.vision/api/v3/klines","https://api.binance.com/api/v3/klines"]:
         try:
             r=requests.get(url,params={"symbol":"PAXGUSDT","interval":interval,"limit":200},headers=HEADERS,timeout=6).json()
             if isinstance(r,list) and len(r)>=70:
                 kl=[{"o":float(x[1]),"h":float(x[2]),"l":float(x[3]),"c":float(x[4]),"v":float(x[5]),"t":int(x[0])} for x in r]
-                CACHE[key]=(time.time(),kl); return kl
+                CACHE[interval]=(time.time(),kl); return kl
         except Exception as e: print("KLINES",interval,e)
     return []
-def get_price():
+def get_paxg_price():
+    if "paxg" in PRICE_CACHE and time.time()-PRICE_CACHE["paxg"][0]<30: return PRICE_CACHE["paxg"][1]
     for url in ["https://data-api.binance.vision/api/v3/ticker/price","https://api.binance.com/api/v3/ticker/price"]:
         try:
             r=requests.get(url,params={"symbol":"PAXGUSDT"},headers=HEADERS,timeout=5).json()
-            if "price" in r: return float(r["price"])
+            if "price" in r:
+                PRICE_CACHE["paxg"]=(time.time(),float(r["price"])); return float(r["price"])
         except: pass
     kl=get_klines("5m"); return kl[-1]["c"] if kl else None
+def get_price():
+    # Real spot XAU price to match Exness, cached 30s
+    if "spot" in PRICE_CACHE and time.time()-PRICE_CACHE["spot"][0]<30: return PRICE_CACHE["spot"][1]
+    try:
+        r=requests.get("https://api.gold-api.com/price/XAU",headers=HEADERS,timeout=6).json()
+        price=float(r.get("price") or r.get("price_gram_24k") or 0)
+        if price>1000:
+            PRICE_CACHE["spot"]=(time.time(),price); return price
+    except Exception as e: print("SPOT",e)
+    return get_paxg_price()
 def ema(a,p):
     if len(a)<p: return sum(a)/len(a) if a else 0
     k=2/(p+1); e=sum(a[:p])/p
@@ -131,24 +142,24 @@ def analyze():
     else: checks_against.append(f"EMA dist {ema_dist:.2f}ATR stretched")
     checklist=len(checks_for)-len(checks_against)
     if checklist<3: return None,f"Checklist {checklist:+d}"
-    price=get_price() or curr
+    paxg=get_paxg_price() or curr; price=get_price() or paxg; offset=price-paxg
     if d=="BUY":
-        sl=min(l[-11:-1])-atr*0.4
-        if price-sl<2.5: sl=price-2.5
-        if price-sl>8: sl=price-8
-        risk=price-sl; tp1,tp2,tp3=price+risk*1.2,price+risk*2,price+risk*3
+        sl_paxg=min(l[-11:-1])-atr*0.4
+        if paxg-sl_paxg<2.5: sl_paxg=paxg-2.5
+        if paxg-sl_paxg>8: sl_paxg=paxg-8
+        risk=paxg-sl_paxg; sl=price-risk; tp1,tp2,tp3=price+risk*1.2,price+risk*2,price+risk*3
     else:
-        sl=max(h[-11:-1])+atr*0.4
-        if sl-price<2.5: sl=price+2.5
-        if sl-price>8: sl=price+8
-        risk=sl-price; tp1,tp2,tp3=price-risk*1.2,price-risk*2,price-risk*3
-    return {"dir":d,"entry":price,"sl":sl,"tp1":tp1,"tp2":tp2,"tp3":tp3,"risk":risk,"rsi5":r5,"rsi15":r15,"adx":adx,"checklist":checklist,"checks_for":checks_for,"checks_against":checks_against,"trend15":t15,"trend1h":t1h,"session":session,"chart5":chart(a5),"chart15":chart(a15),"vol":vol[-1]/avg if avg else 1,"ema_dist":ema_dist,"candle_t":a5[-1]["t"]},"OK"
+        sl_paxg=max(h[-11:-1])+atr*0.4
+        if sl_paxg-paxg<2.5: sl_paxg=paxg+2.5
+        if sl_paxg-paxg>8: sl_paxg=paxg+8
+        risk=sl_paxg-paxg; sl=price+risk; tp1,tp2,tp3=price-risk*1.2,price-risk*2,price-risk*3
+    return {"dir":d,"entry":price,"sl":sl,"tp1":tp1,"tp2":tp2,"tp3":tp3,"risk":risk,"offset":offset,"rsi5":r5,"rsi15":r15,"adx":adx,"checklist":checklist,"checks_for":checks_for,"checks_against":checks_against,"trend15":t15,"trend1h":t1h,"session":session,"chart5":chart(a5),"chart15":chart(a15),"vol":vol[-1]/avg if avg else 1,"ema_dist":ema_dist,"candle_t":a5[-1]["t"]},"OK"
 
 def kb():
     p=get_paper()
-    return InlineKeyboardMarkup([[InlineKeyboardButton('🥇 SCAN GOLD V1',callback_data="SCAN")],[InlineKeyboardButton('👀 MONITOR',callback_data="MON"),InlineKeyboardButton(f'📝 {p["count"]}/{PAPER_LIMIT} {p["wins"]}W/{p["losses"]}L',callback_data="DAILY")],[InlineKeyboardButton('🔄 RESET PAPER',callback_data="RESET")]])
+    return InlineKeyboardMarkup([[InlineKeyboardButton('🥇 SCAN GOLD V1.1',callback_data="SCAN")],[InlineKeyboardButton('👀 MONITOR',callback_data="MON"),InlineKeyboardButton(f'📝 {p["count"]}/{PAPER_LIMIT} {p["wins"]}W/{p["losses"]}L',callback_data="DAILY")],[InlineKeyboardButton('🔄 RESET PAPER',callback_data="RESET")]])
 async def setup_menu(a):
-    try: await a.bot.set_my_commands([BotCommand("start","🥇 XAU V1"),BotCommand("scan","⚡ SCAN GOLD"),BotCommand("monitor","👀 MONITOR"),BotCommand("price","💰 PRICE"),BotCommand("reset","🔄 RESET")])
+    try: await a.bot.set_my_commands([BotCommand("start","🥇 XAU V1.1"),BotCommand("scan","⚡ SCAN GOLD"),BotCommand("monitor","👀 MONITOR"),BotCommand("price","💰 PRICE"),BotCommand("reset","🔄 RESET")])
     except: pass
 def send_msg(cid,text,markup=None):
     try:
@@ -171,7 +182,7 @@ def send_signal(cid,best,auto=False):
     lot=max(0.01,round(2.0/best["risk"],2))
     for_txt="\n".join("✅ "+x for x in best["checks_for"])
     against_txt="\n".join("⚠️ "+x for x in best["checks_against"]) or "⚠️ None"
-    send_msg(cid,f"{'🤖 AUTO! ' if auto else ''}🥇 #{best['signal_id']} XAUUSD {best['dir']} PAPER {paper['count']+1}/{PAPER_LIMIT}\n📋 Checklist {best['checklist']:+d}\n🕐 {best['session']}\n🎯 Entry {best['entry']:.2f}\n🛡️ SL {best['sl']:.2f} risk ${best['risk']:.2f} = -1R\n💰 TP1 {best['tp1']:.2f} +1.2R\n💰 TP2 {best['tp2']:.2f} +2R\n💰 TP3 {best['tp3']:.2f} +3R\n📐 Suggested lot for ~$2 risk: {lot:.2f}\n\nFOR:\n{for_txt}\n\nAGAINST:\n{against_txt}\n\n5M {best['chart5']} RSI {best['rsi5']:.0f}\n15M {best['chart15']} RSI {best['rsi15']:.0f} ADX {best['adx']:.0f}\n\n⚠️ Compare entry with Exness first. Paper only.",kb()); return True
+    send_msg(cid,f"{'🤖 AUTO! ' if auto else ''}🥇 #{best['signal_id']} XAUUSD {best['dir']} PAPER {paper['count']+1}/{PAPER_LIMIT}\n📋 Checklist {best['checklist']:+d}\n🕐 {best['session']}\n🎯 Entry {best['entry']:.2f} spot\n🛡️ SL {best['sl']:.2f} risk ${best['risk']:.2f} = -1R\n💰 TP1 {best['tp1']:.2f} +1.2R\n💰 TP2 {best['tp2']:.2f} +2R\n💰 TP3 {best['tp3']:.2f} +3R\n📐 Suggested lot for ~$2 risk: {lot:.2f}\n🔧 Spot offset {best.get('offset',0):+.2f}\n\nFOR:\n{for_txt}\n\nAGAINST:\n{against_txt}\n\n5M {best['chart5']} RSI {best['rsi5']:.0f}\n15M {best['chart15']} RSI {best['rsi15']:.0f} ADX {best['adx']:.0f}\n\n⚠️ Compare entry with Exness first. Paper only.",kb()); return True
 def check_paper(cid):
     paper=get_paper(); o=paper.get("open")
     if not o: return
@@ -195,12 +206,12 @@ def bg_scan(cid):
         send_msg(cid,"⏳ Gold scan already dey run."); return
     try:
         send_msg(cid,"🥇 Scan started, dey check Gold session...")
-        paper=get_paper(); price=get_price()
+        paper=get_paper(); price=get_price(); paxg=get_paxg_price()
         if paper["count"]>=PAPER_LIMIT: send_msg(cid,f"🏁 XAU Paper complete {paper['wins']}W/{paper['losses']}L",kb()); return
         if paper.get("open"): send_msg(cid,f"⏳ Paper open #{paper['open'].get('signal_id','G???')} {paper['open']['dir']} Entry {paper['open']['entry']:.2f} Now {price:.2f}" if price else "⏳ Paper open, price fail",kb()); return
         best,reason=analyze()
         if not best:
-            send_msg(cid,f"😑 No Gold setup now.\nReason: {reason}\nPAXG price: {price:.2f}\nCompare Exness XAUUSD.\n🤖 Auto dey watch London/NY." if price else f"⚠️ No setup: {reason}\nPrice data fail.",kb()); return
+            send_msg(cid,f"😑 No Gold setup now.\nReason: {reason}\nSpot XAU price: {price:.2f}\nPAXG: {paxg:.2f} offset {price-paxg:+.2f}\nCompare Exness XAUUSD.\n🤖 Auto dey watch London/NY." if price and paxg else f"⚠️ No setup: {reason}\nPrice data fail.",kb()); return
         if not send_signal(cid,best): send_msg(cid,"⏳ Paper open or same signal don send.",kb())
     except Exception as e:
         print("SCAN",e); send_msg(cid,f"⚠️ Scan error {str(e)[:200]}")
@@ -222,12 +233,13 @@ def auto_monitor():
         except Exception as e: print("AUTO",e)
         time.sleep(60)
 async def start(u,c):
-    save_chat(u.message.chat.id); p=get_paper(); ok,session=session_gate(); price=get_price()
-    await u.message.reply_text(f"🥇 SKELLY XAU V1 👑\n📝 Paper {p['count']}/{PAPER_LIMIT} {p['wins']}W/{p['losses']}L\n🕐 {session} {'✅' if ok else '⏳ wait'}\n💰 PAXG Gold {price:.2f}\n✅ 1H+15M agree, 5M sweep/BOS+FVG\n📋 Checklist + #G Signal ID + Live R\nPress SCAN GOLD 🥇" if price else "🥇 SKELLY XAU V1\n⚠️ Price data fail, press SCAN make we test.",reply_markup=kb())
+    save_chat(u.message.chat.id); p=get_paper(); ok,session=session_gate(); price=get_price(); paxg=get_paxg_price()
+    await u.message.reply_text(f"🥇 SKELLY XAU V1.1 👑\n📝 Paper {p['count']}/{PAPER_LIMIT} {p['wins']}W/{p['losses']}L\n🕐 {session} {'✅' if ok else '⏳ wait'}\n💰 Spot XAU {price:.2f}\nPAXG {paxg:.2f} offset {price-paxg:+.2f}\n✅ 1H+15M agree, 5M sweep/BOS+FVG\nPress SCAN GOLD 🥇" if price and paxg else "🥇 SKELLY XAU V1.1\n⚠️ Price data fail, press SCAN make we test.",reply_markup=kb())
 async def scan_cmd(u,c):
     save_chat(u.message.chat.id); threading.Thread(target=bg_scan,args=(u.message.chat.id,),daemon=True).start(); await u.message.reply_text("🥇 Scanning Gold...")
 async def price_cmd(u,c):
-    price=get_price(); await u.message.reply_text(f"💰 PAXG Gold {price:.2f}\nCompare your Exness XAUUSD price." if price else "⚠️ Price data fail.",reply_markup=kb())
+    price=get_price(); paxg=get_paxg_price()
+    await u.message.reply_text(f"💰 Spot XAU {price:.2f}\nPAXG {paxg:.2f} offset {price-paxg:+.2f}\nCompare Exness." if price and paxg else "⚠️ Price data fail.",reply_markup=kb())
 async def monitor_cmd(u,c):
     p=get_paper(); o=p.get("open"); price=get_price()
     if o and price:
@@ -235,7 +247,7 @@ async def monitor_cmd(u,c):
         await u.message.reply_text(f"📝 #{o.get('signal_id','G???')} XAU PAPER {o['dir']}\nLive {r:+.2f}R\n{r_bar(r)}\nEntry {o['entry']:.2f} Now {price:.2f} TP1 {o['tp1']:.2f} SL {o['sl']:.2f}",reply_markup=kb())
     else:
         ok,session=session_gate()
-        await u.message.reply_text(f"🤖 Auto dey watch, no Gold paper open.\n🕐 {session}\n💰 Price {price:.2f}" if price else "🤖 No paper open. Price fail.",reply_markup=kb())
+        await u.message.reply_text(f"🤖 Auto dey watch, no Gold paper open.\n🕐 {session}\n💰 Spot {price:.2f}" if price else "🤖 No paper open. Price fail.",reply_markup=kb())
 async def daily_cmd(u,c):
     p=get_paper(); await u.message.reply_text(f"📝 XAU Paper {p['count']}/{PAPER_LIMIT} {p['wins']}W/{p['losses']}L",reply_markup=kb())
 async def reset_cmd(u,c):
@@ -252,6 +264,6 @@ def run_bot():
     asyncio.set_event_loop(asyncio.new_event_loop())
     a=ApplicationBuilder().token(BOT_TOKEN).post_init(setup_menu).build()
     for cmd,fn in [("start",start),("scan",scan_cmd),("monitor",monitor_cmd),("price",price_cmd),("daily",daily_cmd),("reset",reset_cmd)]: a.add_handler(CommandHandler(cmd,fn))
-    a.add_handler(CallbackQueryHandler(btn_handler)); print("XAU V1 LIVE FIXED"); a.run_polling(drop_pending_updates=True)
+    a.add_handler(CallbackQueryHandler(btn_handler)); print("XAU V1.1 LIVE"); a.run_polling(drop_pending_updates=True)
 if __name__=="__main__":
     threading.Thread(target=run_flask,daemon=True).start(); threading.Thread(target=auto_monitor,daemon=True).start(); run_bot()
