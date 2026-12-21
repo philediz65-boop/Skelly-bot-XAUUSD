@@ -11,7 +11,7 @@ BALANCE=5.00; LOT=0.01; MAX_RISK=2.50
 app=Flask(__name__); DATA_DIR="/data" if os.path.exists("/data") else "/tmp"
 PAPER_FILE=f"{DATA_DIR}/xau_paper.json"; CHAT_FILE=f"{DATA_DIR}/xau_chat.json"; ALERT_FILE=f"{DATA_DIR}/xau_alert.json"
 LOCK=threading.Lock(); SCAN_LOCK=threading.Lock(); CACHE={}; PRICE_CACHE={}; FONT_CACHE={}; EMOJI_CACHE={}
-HEADERS={"User-Agent":"SKELLY-XAU-V2"}
+HEADERS={"User-Agent":"SKELLY-XAU-V2.1"}
 
 def load_json(p,d):
     try:
@@ -31,9 +31,9 @@ def get_paper():
 def save_chat(c): save_json(CHAT_FILE,{"id":c})
 def get_chat(): return load_json(CHAT_FILE,{}).get("id")
 @app.get("/")
-def home(): return "SKELLY XAU V2 LIVE",200
+def home(): return "SKELLY XAU V2.1 LIVE",200
 @app.get("/health")
-def health(): return "OK XAU V2",200
+def health(): return "OK XAU V2.1",200
 
 def session_gate():
     now=datetime.now(WAT); m=now.hour*60+now.minute
@@ -167,13 +167,14 @@ def get_font(size,bold=True):
         except: font=ImageFont.load_default()
     FONT_CACHE[key]=font; return font
 def get_emoji(icon,size=44):
-    if icon in EMOJI_CACHE: return EMOJI_CACHE[icon]
+    key=(icon,size)
+    if key in EMOJI_CACHE: return EMOJI_CACHE[key]
     code="-".join(f"{ord(ch):x}" for ch in icon if ord(ch)!=0xfe0f)
     try:
         r=requests.get(f"https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/{code}.png",timeout=8); r.raise_for_status()
         im=Image.open(io.BytesIO(r.content)).convert("RGBA").resize((size,size))
     except: im=None
-    EMOJI_CACHE[icon]=im; return im
+    EMOJI_CACHE[key]=im; return im
 def draw_emoji_line(img,draw,x,y,line,size=40,color=(255,255,255),bold=True):
     parts=line.split(" ",1); icon=parts[0]; text=parts[1] if len(parts)>1 else ""
     em=get_emoji(icon,size+6)
@@ -182,62 +183,66 @@ def draw_emoji_line(img,draw,x,y,line,size=40,color=(255,255,255),bold=True):
     draw.text((x+size+22,y),text,font=get_font(size,bold),fill=color)
 
 def make_dashboard(best):
-    W,H=1080,1540; img=Image.new("RGB",(W,H),(7,17,38)); draw=ImageDraw.Draw(img,"RGBA")
-    gold=(245,197,66); green=(45,220,130); red=(255,82,82); white=(255,255,255); muted=(170,190,220)
-    draw.rounded_rectangle((35,35,W-35,H-35),radius=38,fill=(10,25,55),outline=gold,width=3)
-    title=f"🥇 XAUUSD {best['dir']} SETUP"
-    draw_emoji_line(img,draw,70,65,title,48,gold,True)
-    draw.text((72,135),f"#{best.get('signal_id','PREVIEW')}  •  SKELLY XAU V2",font=get_font(30,False),fill=muted)
-    # Chart
-    x0,y0,x1,y1=70,205,W-70,690
-    draw.rounded_rectangle((x0,y0,x1,y1),radius=24,fill=(5,12,28),outline=(45,70,115),width=2)
-    candles=best.get("candles") or []
+    W,H=1080,1680
+    img=Image.new("RGB",(W,H),(5,10,24)); draw=ImageDraw.Draw(img,"RGBA")
+    gold=(245,197,66); green=(38,214,124); red=(255,76,76)
+    white=(255,255,255); muted=(165,185,215); panel=(10,24,52)
+    buy=best["dir"]=="BUY"
+    draw.rounded_rectangle((28,28,W-28,H-28),radius=34,fill=(7,17,38),outline=gold,width=3)
+    draw_emoji_line(img,draw,62,52,f"🥇 XAUUSD {best['dir']} SETUP",50,gold,True)
+    draw.text((65,122),f"#{best.get('signal_id','PREVIEW')}  •  SKELLY XAU V2.1  •  5M",font=get_font(29,False),fill=muted)
+    x0,y0,x1,y1=58,178,W-58,900; chart_r=x1-118
+    draw.rounded_rectangle((x0,y0,x1,y1),radius=22,fill=(4,10,24),outline=(48,72,112),width=2)
+    candles=(best.get("candles") or [])[-38:]
     vals=[best["entry"],best["sl"],best["tp1"],best["tp2"]]
     for c in candles: vals += [c[1],c[2]]
-    lo,hi=min(vals),max(vals); pad=max(1,(hi-lo)*0.12); lo-=pad; hi+=pad
-    def Y(p): return y1-25-(p-lo)/(hi-lo)*(y1-y0-50)
-    for i in range(6):
-        yy=y0+35+i*(y1-y0-70)/5; draw.line((x0+20,yy,x1-20,yy),fill=(28,45,78),width=1)
+    lo,hi=min(vals),max(vals); pad=max(1.2,(hi-lo)*0.10); lo-=pad; hi+=pad
+    def Y(p): return y1-28-(p-lo)/(hi-lo)*(y1-y0-56)
+    draw.rectangle((x0+2,min(Y(best["entry"]),Y(best["sl"])),chart_r,max(Y(best["entry"]),Y(best["sl"]))),fill=(255,60,60,42))
+    draw.rectangle((x0+2,min(Y(best["entry"]),Y(best["tp2"])),chart_r,max(Y(best["entry"]),Y(best["tp2"]))),fill=(40,220,130,34))
+    for i in range(7):
+        yy=y0+32+i*(y1-y0-64)/6; price=hi-(yy-(y0+28))/(y1-y0-56)*(hi-lo)
+        draw.line((x0+14,yy,chart_r,yy),fill=(27,44,74),width=1)
+        draw.text((chart_r+12,yy-15),f"{price:.1f}",font=get_font(24,False),fill=muted)
     if candles:
-        step=(x1-x0-70)/len(candles); bw=max(7,int(step*0.58))
+        step=(chart_r-x0-55)/len(candles); bw=max(10,int(step*0.62)); closes=[]
         for i,c in enumerate(candles):
-            cx=x0+35+i*step+step/2; col=green if c[3]>=c[0] else red
-            draw.line((cx,Y(c[1]),cx,Y(c[2])),fill=col,width=3)
-            draw.rectangle((cx-bw/2,Y(max(c[0],c[3])),cx+bw/2,Y(min(c[0],c[3]))),fill=col)
-    levels=[("ENTRY",best["entry"],gold),("SL",best["sl"],red),("TP1",best["tp1"],green),("TP2",best["tp2"],green)]
-    for label,price,col in levels:
+            cx=x0+30+i*step+step/2; col=green if c[3]>=c[0] else red; closes.append((cx,Y(c[3])))
+            draw.line((cx,Y(c[1]),cx,Y(c[2])),fill=col,width=4)
+            top,bottom=Y(max(c[0],c[3])),Y(min(c[0],c[3]))
+            if bottom-top<5: bottom=top+5
+            draw.rectangle((cx-bw/2,top,cx+bw/2,bottom),fill=col)
+        if len(closes)>2: draw.line(closes,fill=(90,170,255,180),width=3)
+    for label,price,col in [("SL",best["sl"],red),("ENTRY",best["entry"],gold),("TP1",best["tp1"],green),("TP2",best["tp2"],green)]:
         yy=Y(price)
-        for xx in range(x0+18,x1-150,28): draw.line((xx,yy,xx+16,yy),fill=col,width=3)
-        draw.rounded_rectangle((x1-145,yy-22,x1-18,yy+22),radius=10,fill=col)
-        draw.text((x1-132,yy-16),label,font=get_font(25,True),fill=(5,12,28))
-    risk_money=best["risk"]*LOT*100; risk_pct=risk_money/BALANCE*100
-    bias_icon="📈" if best["dir"]=="BUY" else "📉"
-    lines=[
-        f"{bias_icon} Bias: 1H {best['trend1h']} / 15M {best['trend15']}",
-        f"🎯 Entry: {best['entry']:.2f}",
-        f"🛑 Stop Loss: {best['sl']:.2f}",
-        f"✅ TP1: {best['tp1']:.2f}  (+1.2R)",
-        f"🏆 TP2: {best['tp2']:.2f}  (+2.0R)",
-        f"⚖️ Risk : Reward  1 : 2.0",
-        f"💰 Balance: ${BALANCE:.2f}",
-        f"📦 Lot Size: {LOT:.2f}",
-        f"⚠️ Risk: ${risk_money:.2f} ({risk_pct:.0f}% balance)",
-        f"🧠 Setup: {best.get('setup','Clean Setup')}",
-        f"🔥 Confluences: {len(best.get('checks_for',[]))}  Checklist {best.get('checklist',0):+d}",
-        f"⏰ Session: {best.get('session','London')}",
-    ]
-    yy=735
-    for line in lines:
-        col=red if line.startswith("⚠️") and risk_pct>=40 else white
-        draw_emoji_line(img,draw,80,yy,line,39,col,True); yy+=63
-    draw.text((80,H-78),"⚠ Compare Exness price before entry",font=get_font(29,False),fill=gold)
+        for xx in range(x0+14,chart_r-8,30): draw.line((xx,yy,xx+17,yy),fill=col,width=3)
+        draw.rounded_rectangle((chart_r-132,yy-23,chart_r-8,yy+23),radius=9,fill=col)
+        tw=draw.textlength(label,font=get_font(24,True)); draw.text((chart_r-70-tw/2,yy-16),label,font=get_font(24,True),fill=(4,10,24))
+    zone_label="BUY ZONE" if buy else "SELL ZONE"; zy=(Y(best["entry"])+Y(best["sl"]))/2
+    draw.rounded_rectangle((x0+24,zy-25,x0+225,zy+25),radius=12,fill=(255,76,76,210) if not buy else (38,214,124,210))
+    draw.text((x0+43,zy-17),zone_label,font=get_font(27,True),fill=white)
+    risk_money=best["risk"]*LOT*100; risk_pct=risk_money/BALANCE*100; bias_icon="📈" if buy else "📉"
+    boxes=[f"{bias_icon} Bias: 1H {best['trend1h']} / 15M {best['trend15']}",f"🎯 Entry: {best['entry']:.2f}",f"🛑 Stop Loss: {best['sl']:.2f}",f"✅ TP1: {best['tp1']:.2f} (+1.2R)",f"🏆 TP2: {best['tp2']:.2f} (+2.0R)","⚖️ Risk : Reward 1 : 2.0",f"💰 Balance: ${BALANCE:.2f}",f"📦 Lot Size: {LOT:.2f}",f"⚠️ Risk: ${risk_money:.2f} ({risk_pct:.0f}%)",f"🔥 Checklist: {best.get('checklist',0):+d}"]
+    yy=935
+    for i in range(0,len(boxes),2):
+        for j in range(2):
+            xx=58+j*492; draw.rounded_rectangle((xx,yy,xx+472,yy+72),radius=16,fill=panel,outline=(42,66,105),width=2)
+            col=red if boxes[i+j].startswith("⚠️") and risk_pct>=40 else white
+            draw_emoji_line(img,draw,xx+22,yy+17,boxes[i+j],31,col,True)
+        yy+=88
+    layer2=best["entry"]+(best["sl"]-best["entry"])*0.45; layer3=best["entry"]+(best["sl"]-best["entry"])*0.75
+    draw.rounded_rectangle((58,yy+4,W-58,yy+205),radius=18,fill=panel,outline=gold,width=2)
+    draw_emoji_line(img,draw,82,yy+22,f"🧠 Setup: {best.get('setup','Clean Setup')}",34,gold,True)
+    draw_emoji_line(img,draw,82,yy+78,f"🧱 Layers: {best['entry']:.2f}  •  {layer2:.2f}  •  {layer3:.2f}",32,white,True)
+    draw_emoji_line(img,draw,82,yy+132,f"⏰ Session: {best.get('session','London')}",32,white,True)
+    draw.text((62,H-72),"⚠ Use only ONE 0.01 entry. Compare Exness price first.",font=get_font(29,True),fill=gold)
     out=io.BytesIO(); img.save(out,"PNG"); out.seek(0); return out
 
 def kb():
     p=get_paper()
-    return InlineKeyboardMarkup([[InlineKeyboardButton('🥇 SCAN GOLD V2',callback_data="SCAN")],[InlineKeyboardButton('🖼️ DASHBOARD',callback_data="DASH"),InlineKeyboardButton('👀 MONITOR',callback_data="MON")],[InlineKeyboardButton(f'📝 {p["count"]}/{PAPER_LIMIT} {p["wins"]}W/{p["losses"]}L',callback_data="DAILY"),InlineKeyboardButton('🔄 RESET',callback_data="RESET")]])
+    return InlineKeyboardMarkup([[InlineKeyboardButton('🥇 SCAN GOLD V2.1',callback_data="SCAN")],[InlineKeyboardButton('🖼️ DASHBOARD',callback_data="DASH"),InlineKeyboardButton('👀 MONITOR',callback_data="MON")],[InlineKeyboardButton(f'📝 {p["count"]}/{PAPER_LIMIT} {p["wins"]}W/{p["losses"]}L',callback_data="DAILY"),InlineKeyboardButton('🔄 RESET',callback_data="RESET")]])
 async def setup_menu(a):
-    try: await a.bot.set_my_commands([BotCommand("start","🥇 XAU V2"),BotCommand("scan","⚡ SCAN GOLD"),BotCommand("dashboard","🖼️ DASHBOARD"),BotCommand("monitor","👀 MONITOR"),BotCommand("price","💰 PRICE"),BotCommand("reset","🔄 RESET")])
+    try: await a.bot.set_my_commands([BotCommand("start","🥇 XAU V2.1"),BotCommand("scan","⚡ SCAN GOLD"),BotCommand("dashboard","🖼️ DASHBOARD"),BotCommand("monitor","👀 MONITOR"),BotCommand("price","💰 PRICE"),BotCommand("reset","🔄 RESET")])
     except: pass
 def send_msg(cid,text,markup=None):
     try:
@@ -260,21 +265,13 @@ def r_bar(r):
     pos=max(0,min(10,int((r+1)/2.2*10))); return "🔴"+"━"*pos+"●"+"━"*(10-pos)+"🟢"
 def signal_caption(best,auto=False):
     risk_money=best["risk"]*LOT*100
-    return (f"{'🤖 AUTO SIGNAL!' if auto else '🥇 NEW SIGNAL!'}\n"
-    f"🥇 #{best['signal_id']} XAUUSD {best['dir']}\n"
-    f"🎯 Entry: {best['entry']:.2f}\n🛑 Stop Loss: {best['sl']:.2f}\n"
-    f"✅ TP1: {best['tp1']:.2f}\n🏆 TP2: {best['tp2']:.2f}\n"
-    f"💰 Balance: ${BALANCE:.2f}\n📦 Lot Size: {LOT:.2f}\n"
-    f"⚠️ Risk: ${risk_money:.2f}\n🧠 Setup: {best.get('setup','Clean Setup')}\n"
-    f"🔥 Checklist: {best['checklist']:+d}\n⏰ Session: {best['session']}\n"
-    f"👀 Compare Exness price first boss.")
+    return (f"{'🤖 AUTO SIGNAL!' if auto else '🥇 NEW SIGNAL!'}\n🥇 #{best['signal_id']} XAUUSD {best['dir']}\n🎯 Entry: {best['entry']:.2f}\n🛑 Stop Loss: {best['sl']:.2f}\n✅ TP1: {best['tp1']:.2f}\n🏆 TP2: {best['tp2']:.2f}\n💰 Balance: ${BALANCE:.2f}\n📦 Lot Size: {LOT:.2f}\n⚠️ Risk: ${risk_money:.2f}\n🧠 Setup: {best.get('setup','Clean Setup')}\n🔥 Checklist: {best['checklist']:+d}\n⏰ Session: {best['session']}\n👀 Compare Exness price first boss.")
 def send_signal(cid,best,auto=False):
     paper=get_paper()
     if paper.get("open") or paper["count"]>=PAPER_LIMIT: return False
     key=f"XAU_{best['dir']}_{best['candle_t']}"
     if load_json(ALERT_FILE,{}).get("key")==key: return False
-    save_json(ALERT_FILE,{"key":key})
-    risk_money=best["risk"]*LOT*100
+    save_json(ALERT_FILE,{"key":key}); risk_money=best["risk"]*LOT*100
     if risk_money>MAX_RISK:
         send_msg(cid,f"⚠️ Setup blocked boss\n🥇 XAUUSD {best['dir']}\n📦 Lot: {LOT:.2f}\n⚠️ Risk: ${risk_money:.2f}\n💰 Balance: ${BALANCE:.2f}\n🛑 Stop too wide for $5 account.",kb()); return True
     best["signal_id"]=f"G{paper.get('next_id',1):03d}"; best["r_alerts"]=[]
@@ -319,11 +316,14 @@ def bg_scan(cid):
         print("SCAN",e); send_msg(cid,f"⚠️ Scan error {str(e)[:200]}")
     finally: SCAN_LOCK.release()
 def send_preview(cid):
-    price=get_price() or 3656.90; candles=[]; p=price+7
-    for i in range(42):
-        o=p; c=o-0.22+math.sin(i/3)*0.55; candles.append([o,max(o,c)+0.35,min(o,c)-0.35,c]); p=c
+    price=get_price() or 3618.86; paxg=get_paxg_price() or price; offset=price-paxg; kl=get_klines("5m")
+    if kl: candles=[[k["o"]+offset,k["h"]+offset,k["l"]+offset,k["c"]+offset] for k in kl[-42:]]
+    else:
+        candles=[]; p=price+7
+        for i in range(42):
+            o=p; c=o-0.22+math.sin(i/3)*0.55; candles.append([o,max(o,c)+0.35,min(o,c)-0.35,c]); p=c
     best={"signal_id":"PREVIEW","dir":"SELL","entry":price,"sl":price+2,"tp1":price-2.4,"tp2":price-4,"risk":2,"trend1h":"SELL","trend15":"SELL","setup":"OTE Retest + BOS","checks_for":[1,2,3,4],"checklist":4,"session":"London Preview","candles":candles}
-    caption="🖼️ Dashboard Preview\n🥇 XAUUSD SELL\n💰 Balance: $5.00\n📦 Lot Size: 0.01\n⚠️ Preview only, no be signal."
+    caption="🖼️ Dashboard Preview V2.1\n🥇 XAUUSD SELL\n💰 Balance: $5.00\n📦 Lot Size: 0.01\n⚠️ Preview only, no be signal."
     if not send_photo(cid,make_dashboard(best),caption,kb()): send_msg(cid,"⚠️ Dashboard image fail, check Render logs.",kb())
 def auto_monitor():
     time.sleep(20); cycle=0
@@ -343,7 +343,7 @@ def auto_monitor():
         time.sleep(60)
 async def start(u,c):
     save_chat(u.message.chat.id); p=get_paper(); ok,session=session_gate(); price=get_price(); paxg=get_paxg_price()
-    await u.message.reply_text(f"🥇 SKELLY XAU V2 👑\n🖼️ Image dashboard ready\n💰 Balance: ${BALANCE:.2f}\n📦 Lot: {LOT:.2f}\n📝 Paper {p['count']}/{PAPER_LIMIT} {p['wins']}W/{p['losses']}L\n🕐 {session} {'✅' if ok else '⏳ wait'}\n💰 Spot XAU {price:.2f}\n🥇 PAXG {paxg:.2f} offset {price-paxg:+.2f}\nPress DASHBOARD make you preview am 🖼️" if price and paxg else "🥇 SKELLY XAU V2\n⚠️ Price data fail, press DASHBOARD make we test image.",reply_markup=kb())
+    await u.message.reply_text(f"🥇 SKELLY XAU V2.1 👑\n🖼️ Image dashboard ready\n💰 Balance: ${BALANCE:.2f}\n📦 Lot: {LOT:.2f}\n📝 Paper {p['count']}/{PAPER_LIMIT} {p['wins']}W/{p['losses']}L\n🕐 {session} {'✅' if ok else '⏳ wait'}\n💰 Spot XAU {price:.2f}\n🥇 PAXG {paxg:.2f} offset {price-paxg:+.2f}\nPress DASHBOARD make you preview am 🖼️" if price and paxg else "🥇 SKELLY XAU V2.1\n⚠️ Price data fail, press DASHBOARD make we test image.",reply_markup=kb())
 async def scan_cmd(u,c):
     save_chat(u.message.chat.id); threading.Thread(target=bg_scan,args=(u.message.chat.id,),daemon=True).start(); await u.message.reply_text("🥇 Scanning Gold...")
 async def dashboard_cmd(u,c):
@@ -354,16 +354,13 @@ async def price_cmd(u,c):
 async def monitor_cmd(u,c):
     p=get_paper(); o=p.get("open"); price=get_price()
     if o and price:
-        r=r_value(o,price)
-        await u.message.reply_text(f"📝 #{o.get('signal_id','G???')} XAU PAPER {o['dir']}\n📈 Live {r:+.2f}R\n{r_bar(r)}\n🎯 Entry {o['entry']:.2f}\n💰 Now {price:.2f}\n✅ TP1 {o['tp1']:.2f}\n🛑 SL {o['sl']:.2f}",reply_markup=kb())
+        r=r_value(o,price); await u.message.reply_text(f"📝 #{o.get('signal_id','G???')} XAU PAPER {o['dir']}\n📈 Live {r:+.2f}R\n{r_bar(r)}\n🎯 Entry {o['entry']:.2f}\n💰 Now {price:.2f}\n✅ TP1 {o['tp1']:.2f}\n🛑 SL {o['sl']:.2f}",reply_markup=kb())
     else:
-        ok,session=session_gate()
-        await u.message.reply_text(f"🤖 Auto dey watch, no Gold paper open.\n🕐 {session}\n💰 Spot {price:.2f}" if price else "🤖 No paper open. Price fail.",reply_markup=kb())
+        ok,session=session_gate(); await u.message.reply_text(f"🤖 Auto dey watch, no Gold paper open.\n🕐 {session}\n💰 Spot {price:.2f}" if price else "🤖 No paper open. Price fail.",reply_markup=kb())
 async def daily_cmd(u,c):
     p=get_paper(); await u.message.reply_text(f"📝 XAU Paper {p['count']}/{PAPER_LIMIT} {p['wins']}W/{p['losses']}L",reply_markup=kb())
 async def reset_cmd(u,c):
-    save_json(PAPER_FILE,{"count":0,"wins":0,"losses":0,"open":None,"next_id":1})
-    await u.message.reply_text(f"🔄 XAU RESET Paper 0/{PAPER_LIMIT}",reply_markup=kb())
+    save_json(PAPER_FILE,{"count":0,"wins":0,"losses":0,"open":None,"next_id":1}); await u.message.reply_text(f"🔄 XAU RESET Paper 0/{PAPER_LIMIT}",reply_markup=kb())
 async def btn_handler(u,c):
     q=u.callback_query; await q.answer(); save_chat(q.message.chat.id)
     if q.data=="SCAN": threading.Thread(target=bg_scan,args=(q.message.chat.id,),daemon=True).start(); await q.message.reply_text("🥇 Scanning Gold...")
@@ -376,6 +373,6 @@ def run_bot():
     asyncio.set_event_loop(asyncio.new_event_loop())
     a=ApplicationBuilder().token(BOT_TOKEN).post_init(setup_menu).build()
     for cmd,fn in [("start",start),("scan",scan_cmd),("dashboard",dashboard_cmd),("monitor",monitor_cmd),("price",price_cmd),("daily",daily_cmd),("reset",reset_cmd)]: a.add_handler(CommandHandler(cmd,fn))
-    a.add_handler(CallbackQueryHandler(btn_handler)); print("XAU V2 LIVE"); a.run_polling(drop_pending_updates=True)
+    a.add_handler(CallbackQueryHandler(btn_handler)); print("XAU V2.1 LIVE"); a.run_polling(drop_pending_updates=True)
 if __name__=="__main__":
     threading.Thread(target=run_flask,daemon=True).start(); threading.Thread(target=auto_monitor,daemon=True).start(); run_bot()
